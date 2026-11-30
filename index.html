@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Control de patentes</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--txt:#14181f;--mut:#5d6675;--bd:#d9dde4;--ok:#16a34a;--no:#dc2626;--ac:#2563eb;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1116;--card:#181d25;--txt:#eef1f5;--mut:#9aa4b2;--bd:#2a313c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;padding:14px;max-width:760px;margin-inline:auto}
+h1{font-size:20px;margin:4px 0 12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:12px}
+video{width:100%;max-height:300px;background:#000;border-radius:10px;display:block;object-fit:cover}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+select,input,textarea,button{font:inherit;border-radius:10px;border:1px solid var(--bd);padding:10px;background:var(--card);color:var(--txt)}
+input,select{flex:1;min-width:0}
+textarea{width:100%;min-height:80px;margin-top:6px;text-transform:uppercase}
+button{background:var(--ac);color:#fff;border:0;font-weight:600;cursor:pointer}
+button.sec{background:var(--bd);color:var(--txt)}
+#res{border-radius:14px;padding:22px 12px;text-align:center;color:#fff;background:var(--bd);margin-bottom:12px}
+#res .p{font:700 34px/1.1 ui-monospace,Menlo,monospace;letter-spacing:3px}
+#res .m{font:800 30px/1.2 system-ui;margin-top:6px}
+#res.ok{background:var(--ok)}#res.no{background:var(--no)}
+#res.idle{color:var(--mut);font-size:15px}
+.log div{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--bd);font-size:14px}
+.tag{font-weight:700}.tag.ok{color:var(--ok)}.tag.no{color:var(--no)}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<h1>📹 Control de patentes</h1>
+
+<div id="res" class="idle">Esperando una patente…</div>
+
+<div class="card">
+  <video id="v" autoplay playsinline muted></video>
+  <div class="row">
+    <button id="start">Abrir cámara del celular</button>
+    <button class="sec" id="flip">Girar cámara</button>
+  </div>
+  <small id="st">Estado: sin conectar.</small>
+</div>
+
+<div class="card">
+  <b>Verificación manual</b>
+  <div class="row">
+    <input id="man" placeholder="Ej: BCDF12" maxlength="8" style="text-transform:uppercase">
+    <button id="chk">Verificar</button>
+  </div>
+</div>
+
+<div class="card">
+  <b>Patentes de residentes</b> <small>(una por línea)</small>
+  <textarea id="list"></textarea>
+  <div class="row"><button class="sec" id="save">Guardar lista</button></div>
+</div>
+
+<div class="card log"><b>Historial</b><div id="log"></div></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const norm=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+let residents=[];
+try{const s=localStorage.getItem('res');$('list').value=s!==null?s:'BCDF12\nAB1234';}catch(e){$('list').value='BCDF12\nAB1234';}
+function load(){residents=$('list').value.split('\n').map(norm).filter(Boolean);}
+load();
+$('save').onclick=()=>{load();try{localStorage.setItem('res',$('list').value)}catch(e){}$('st').textContent='Lista guardada ('+residents.length+').'};
+
+let last='',lastT=0;
+function show(plate){
+  const ok=residents.includes(plate);
+  const r=$('res');r.className=ok?'ok':'no';
+  r.innerHTML='<div class="p">'+plate+'</div><div class="m">'+(ok?'RESIDENTE':'VISITA')+'</div>';
+  const d=document.createElement('div');
+  d.innerHTML='<span>'+new Date().toLocaleTimeString()+' · '+plate+'</span><span class="tag '+(ok?'ok':'no')+'">'+(ok?'Residente':'Visita')+'</span>';
+  $('log').prepend(d);
+  while($('log').children.length>30)$('log').lastChild.remove();
+}
+function handle(text){
+  const m=norm(text).match(/[A-Z]{2,4}\d{2,4}/);
+  if(!m)return;
+  const p=m[0];
+  if(p.length<5||p.length>7)return;
+  if(p===last&&Date.now()-lastT<6000)return;
+  last=p;lastT=Date.now();show(p);
+}
+$('chk').onclick=()=>{load();const p=norm($('man').value);if(p){last='';show(p)}};
+
+let facing='environment';
+let stream,timer,det=null;
+if('TextDetector' in window){try{det=new TextDetector()}catch(e){}}
+$('start').onclick=async()=>{
+  try{
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280}},audio:false});
+    $('v').srcObject=stream;
+    $('st').textContent=det?'Cámara conectada. Leyendo patentes…':'Cámara abierta. Este navegador no lee patentes solo (en iPhone no está disponible); escribe la patente abajo o usa Chrome en Android.';
+    clearInterval(timer);
+    if(det)timer=setInterval(scan,900);
+  }catch(e){$('st').textContent='No se pudo acceder a la cámara: '+e.message;}
+};
+$('flip').onclick=()=>{facing=facing==='environment'?'user':'environment';$('start').click();};
+const cv=document.createElement('canvas');
+async function scan(){
+  const v=$('v');if(!v.videoWidth)return;
+  cv.width=v.videoWidth;cv.height=v.videoHeight;
+  cv.getContext('2d').drawImage(v,0,0);
+  try{const r=await det.detect(cv);r.forEach(t=>handle(t.rawValue))}catch(e){}
+}
+</script>
+</body>
+</html>
